@@ -5,7 +5,7 @@
 
 SERVICE_URL="${SERVICE_URL:-http://localhost:5000}"
 MAX_RETRIES=5
-RETRY_DELAY=3
+RETRY_DELAY=5
 
 echo "==> Ejecutando health check contra: $SERVICE_URL/health"
 
