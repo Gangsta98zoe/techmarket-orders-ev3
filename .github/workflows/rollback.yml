@@ -1,0 +1,58 @@
+# rollback.yml
+# Pipeline de rollback manual — se activa desde la pestaña Actions de GitHub.
+# Cumple IL3.3: versionamiento para rollback / IL3.4: acción correctiva integrada.
+
+name: Rollback Manual - Orders
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_version:
+        description: "Tag o SHA al que hacer rollback (ej: v1.0.0)"
+        required: true
+        default: "v1.0.0"
+      reason:
+        description: "Motivo del rollback"
+        required: true
+        default: "Falla detectada en producción"
+
+jobs:
+  rollback:
+    name: "Ejecutar Rollback"
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout del código
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Registrar inicio del rollback
+        run: |
+          echo "::warning::ROLLBACK MANUAL INICIADO"
+          echo "Versión objetivo : ${{ github.event.inputs.target_version }}"
+          echo "Motivo           : ${{ github.event.inputs.reason }}"
+          echo "Iniciado por     : ${{ github.actor }}"
+          echo "Timestamp        : $(date -u)"
+
+      - name: Ejecutar rollback
+        run: |
+          PREVIOUS_VERSION="${{ github.event.inputs.target_version }}"
+          bash scripts/rollback.sh
+        env:
+          PREVIOUS_VERSION: ${{ github.event.inputs.target_version }}
+
+      - name: Validar servicio post-rollback
+        run: |
+          echo "Validando disponibilidad del servicio tras rollback..."
+          bash scripts/health-check.sh || echo "::error::Health check falló post-rollback"
+
+      - name: Crear resumen
+        run: |
+          echo "## Rollback Completado" >> $GITHUB_STEP_SUMMARY
+          echo "| Campo | Valor |" >> $GITHUB_STEP_SUMMARY
+          echo "|-------|-------|" >> $GITHUB_STEP_SUMMARY
+          echo "| Versión objetivo | ${{ github.event.inputs.target_version }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Motivo | ${{ github.event.inputs.reason }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Ejecutado por | ${{ github.actor }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Timestamp | $(date -u) |" >> $GITHUB_STEP_SUMMARY

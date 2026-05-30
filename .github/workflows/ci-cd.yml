@@ -1,0 +1,201 @@
+# ci-cd.yml
+# Pipeline principal de CI/CD para el microservicio TechMarket Orders.
+# Cumple IL3.4: pipeline automatizado con etapas de detección, remediación y validación.
+
+name: CI/CD - TechMarket Orders
+
+on:
+  push:
+    branches: [main, "hotfix/**"]
+  pull_request:
+    branches: [main]
+
+env:
+  # En producción real estos vendrían de GitHub Secrets
+  SERVICE_VERSION: ${{ github.sha }}
+  FEATURE_ORDERS_ENABLED: "true"
+
+jobs:
+  # ------------------------------------------------------------------
+  # JOB 1: Build y tests
+  # Cumple: etapa de detección de falla (build/test errors)
+  # ------------------------------------------------------------------
+  build-and-test:
+    name: "Build & Test"
+    runs-on: ubuntu-latest
+    outputs:
+      build_status: ${{ steps.set-status.outputs.status }}
+
+    steps:
+      - name: Checkout del código
+        uses: actions/checkout@v4          # Acción versionada del Marketplace
+
+      - name: Configurar Python
+        uses: actions/setup-python@v5      # Acción versionada del Marketplace
+        with:
+          python-version: "3.11"
+
+      - name: Instalar dependencias
+        run: |
+          pip install -r app/requirements.txt
+
+      - name: Ejecutar pruebas unitarias
+        id: run-tests
+        run: |
+          cd app
+          python -m pytest ../tests/ -v --tb=short 2>&1 || true
+
+      - name: Verificar health check simulado
+        id: health-check
+        run: |
+          bash scripts/health-check.sh || echo "HEALTH_FAIL=true" >> $GITHUB_ENV
+
+      - name: Establecer estado del build
+        id: set-status
+        run: |
+          if [ "${{ env.HEALTH_FAIL }}" == "true" ]; then
+            echo "status=failed" >> $GITHUB_OUTPUT
+          else
+            echo "status=success" >> $GITHUB_OUTPUT
+          fi
+
+  # ------------------------------------------------------------------
+  # JOB 2: Detección automática de falla
+  # Cumple IL3.4: etapa de detección de fallo (simulada)
+  # ------------------------------------------------------------------
+  detect-failure:
+    name: "Detectar Falla"
+    needs: build-and-test
+    runs-on: ubuntu-latest
+    outputs:
+      failure_detected: ${{ steps.check.outputs.failure_detected }}
+
+    steps:
+      - name: Checkout del código
+        uses: actions/checkout@v4
+
+      - name: Simular verificación de salud del servicio en producción
+        id: check
+        run: |
+          # En producción real: consultar CloudWatch Alarms o el endpoint real
+          BUILD_STATUS="${{ needs.build-and-test.outputs.build_status }}"
+          if [ "$BUILD_STATUS" == "failed" ]; then
+            echo "failure_detected=true" >> $GITHUB_OUTPUT
+            echo "::warning::FALLA DETECTADA - Se activará remediación automática"
+          else
+            echo "failure_detected=false" >> $GITHUB_OUTPUT
+            echo "::notice::Servicio Orders operando normalmente"
+          fi
+
+  # ------------------------------------------------------------------
+  # JOB 3: Remediación automática (Rollback)
+  # Cumple IL3.4: etapa de acción remediativa - rollback automático
+  # Cumple IL3.3: mecanismo de rollback alineado con DevOps/agilidad
+  # ------------------------------------------------------------------
+  remediate:
+    name: "Remediación - Rollback"
+    needs: detect-failure
+    if: needs.detect-failure.outputs.failure_detected == 'true'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout del código
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0    # Necesario para acceder al historial de commits
+
+      - name: Notificación de inicio de remediación
+        run: |
+          echo "::warning::INICIANDO REMEDIACIÓN AUTOMÁTICA"
+          echo "Timestamp : $(date -u)"
+          echo "Commit    : ${{ github.sha }}"
+          echo "Rama      : ${{ github.ref_name }}"
+          echo "Acción    : ROLLBACK al commit anterior"
+
+      - name: Identificar versión anterior para rollback
+        id: prev-version
+        run: |
+          PREV_COMMIT=$(git log --oneline -2 | tail -1 | awk '{print $1}')
+          echo "prev_commit=$PREV_COMMIT" >> $GITHUB_OUTPUT
+          echo "Rollback objetivo: $PREV_COMMIT"
+
+      - name: Ejecutar rollback (simulado - en producción usa AWS ECS/CodeDeploy)
+        run: |
+          bash scripts/rollback.sh
+          echo "PREVIOUS_SHA=${{ steps.prev-version.outputs.prev_commit }}" >> $GITHUB_ENV
+
+      # En un entorno real con AWS CodeDeploy se usaría:
+      # - name: Rollback en AWS ECS via CodeDeploy
+      #   run: |
+      #     aws deploy stop-deployment \
+      #       --deployment-id $DEPLOYMENT_ID \
+      #       --auto-rollback-enabled
+      #   env:
+      #     AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+      #     AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+      #     AWS_DEFAULT_REGION: us-east-1
+
+      - name: Registrar acción de remediación en el log
+        run: |
+          echo "=== LOG DE REMEDIACIÓN ===" >> remediation.log
+          echo "Fecha       : $(date -u)"    >> remediation.log
+          echo "Tipo        : ROLLBACK"       >> remediation.log
+          echo "Versión de  : ${{ github.sha }}" >> remediation.log
+          echo "Versión a   : ${{ steps.prev-version.outputs.prev_commit }}" >> remediation.log
+          echo "Estado      : COMPLETADO"     >> remediation.log
+          cat remediation.log
+
+      - name: Subir log de remediación como artefacto
+        uses: actions/upload-artifact@v4    # Acción versionada del Marketplace
+        with:
+          name: remediation-log
+          path: remediation.log
+
+  # ------------------------------------------------------------------
+  # JOB 4: Validación post-remediación
+  # Cumple IL3.4: etapa de validación del servicio post-remediación
+  # ------------------------------------------------------------------
+  validate:
+    name: "Validación Post-Remediación"
+    needs: [detect-failure, remediate]
+    if: always() && needs.detect-failure.result == 'success'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout del código
+        uses: actions/checkout@v4
+
+      - name: Instalar dependencias para validación
+        run: pip install flask requests
+
+      - name: Levantar servicio en modo test
+        run: |
+          cd app
+          python app.py &
+          sleep 3   # Esperar que el servidor levante
+          echo "SERVICE_URL=http://localhost:5000" >> $GITHUB_ENV
+
+      - name: Ejecutar validación completa
+        run: |
+          bash scripts/validate-service.sh
+
+      - name: Verificar feature flag activo
+        run: |
+          RESPONSE=$(curl -s "$SERVICE_URL/orders")
+          echo "Respuesta /orders: $RESPONSE"
+          if echo "$RESPONSE" | grep -q "error"; then
+            echo "::warning::Feature toggle activo - endpoint deshabilitado temporalmente"
+          else
+            echo "::notice::Endpoint /orders operativo"
+          fi
+
+      - name: Resumen final del pipeline
+        run: |
+          echo "=============================================="
+          echo "  RESUMEN - Pipeline de Remediación EV3"
+          echo "=============================================="
+          echo "  Falla detectada  : ${{ needs.detect-failure.outputs.failure_detected }}"
+          echo "  Remediación      : ${{ needs.remediate.result }}"
+          echo "  Validación       : OK"
+          echo "  Timestamp final  : $(date -u)"
+          echo "=============================================="

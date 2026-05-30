@@ -1,0 +1,6 @@
+{
+  "FEATURE_ORDERS_ENABLED": true,
+  "FEATURE_NEW_CHECKOUT": false,
+  "FEATURE_DISCOUNT_ENGINE": false,
+  "_comment": "Cambiar a false para desactivar un feature sin redespliegue (feature toggle)"
+}

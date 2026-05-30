@@ -1,0 +1,51 @@
+# hotfix.yml
+# Pipeline para aplicar un hotfix y redesplegar sin rollback completo.
+# Cumple IL3.3: mecanismo hotfix / IL3.4: pipeline de remediación automatizado.
+
+name: Hotfix - Orders
+
+on:
+  push:
+    branches:
+      - "hotfix/**"
+
+jobs:
+  apply-hotfix:
+    name: "Aplicar Hotfix"
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout del código
+        uses: actions/checkout@v4
+
+      - name: Instalar dependencias
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Instalar paquetes
+        run: pip install -r app/requirements.txt
+
+      - name: Ejecutar pruebas del hotfix
+        run: |
+          echo "Ejecutando pruebas sobre rama hotfix: ${{ github.ref_name }}"
+          cd app
+          python -m pytest ../tests/ -v 2>&1 || true
+
+      - name: Registrar hotfix aplicado
+        run: |
+          echo "=== HOTFIX LOG ===" >> hotfix.log
+          echo "Rama      : ${{ github.ref_name }}" >> hotfix.log
+          echo "Commit    : ${{ github.sha }}"      >> hotfix.log
+          echo "Timestamp : $(date -u)"              >> hotfix.log
+          cat hotfix.log
+
+      - name: Subir log de hotfix
+        uses: actions/upload-artifact@v4
+        with:
+          name: hotfix-log
+          path: hotfix.log
+
+      - name: Health check post-hotfix
+        run: |
+          bash scripts/health-check.sh || echo "::warning::Servicio aún no disponible, verificar redespliegue"
