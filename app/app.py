@@ -31,3 +31,10 @@ def internal_error(e):
 
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=5000)
+
+
+# v1.1.0 - Nueva funcionalidad (simulada) que podría causar problemas
+@app.route("/orders/priority", methods=["GET"])
+def priority_orders():
+    """Endpoint nuevo - podría tener bugs que requieran rollback."""
+    return jsonify({"priority_orders": [], "version": "1.1.0"}), 200
